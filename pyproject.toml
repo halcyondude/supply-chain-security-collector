@@ -25,6 +25,7 @@ dependencies = [
 	"pydantic",
 	"jsonschema",
 	"httpx",
+	"zstandard",
 	"real-ladybug",
 	"opentelemetry-api",
 	"opentelemetry-sdk",

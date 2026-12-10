@@ -51,6 +51,60 @@ Everything lands in `output/sbom-corpus/` (git-ignored). `--help` on every comma
 - **Telemetry.** OpenTelemetry traces and metrics; OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set,
   console with `--verbose`.
 
+## Full corpus snapshot
+
+`snapshot` mirrors **every** SBOM BOMHort serves (23,612 on 2026-12-10), not just the newest per project.
+It is resumable and idempotent: kill it, run it again, and it picks up where it stopped.
+
+```mermaid
+flowchart LR
+    A[BOMHort /sboms<br/>/projects] -->|list| L[listing.parquet<br/>projects.parquet]
+    L -->|download, 4 req/s| O[objects/&lt;project&gt;/&lt;sbom_id&gt;.spdx.json.zst]
+    O --> D[downloads.jsonl<br/>append-only log]
+    D -->|manifest| M[manifest.parquet<br/>SHA256SUMS<br/>snapshot.json]
+    L --> M
+    M -->|verify| V{re-hash}
+    M -->|pack| S[shards/*.tar &lt; 2 GiB<br/>+ metadata.tar.gz]
+```
+
+```bash
+python -m sbom_corpus snapshot all        # list -> download -> manifest, into output/sbom-corpus/snapshot/
+python -m sbom_corpus snapshot download   # resume, or retry anything in failed.jsonl
+python -m sbom_corpus snapshot verify     # re-hash every object against manifest.parquet
+python -m sbom_corpus snapshot pack       # tar shards for a release; GitHub caps assets at 2 GiB
+```
+
+- **Objects** are the documents exactly as `/sboms/{id}/download` serves them, zstd-compressed (about 27x).
+  `sha256` and `bytes` in the manifest are of the decompressed document.
+- **Resume.** A download streams to `*.part`, is renamed when complete, then logged to `downloads.jsonl`.
+  An id is done when it is logged and its file exists; a file that exists but was never logged is re-hashed
+  and logged, so a crash between rename and log costs nothing. Failures go to `failed.jsonl` and are retried
+  on the next run.
+- **Listing** is re-paged until the distinct id count matches the server's `total`, since BOMHort keeps
+  ingesting during a crawl.
+- **Manifest** (`manifest.parquet`): `sbom_id, project, owner, repo, source_repo, source_ref, version,
+  document_name, spdx_version, package_count, vuln_count, ingested_at, listed_at, downloaded_at, sha256,
+  bytes, stored_bytes, path, filename, source_url, source_file, bucket, object_key`.
+- **Release.** [`sbom-snapshot.yml`](../.github/workflows/sbom-snapshot.yml) (manual dispatch) runs the
+  whole crawl in Actions and publishes the shards as a `sbom-corpus-<date>` pre-release.
+
+Load a snapshot without unpacking more than you need. DuckDB reads `.zst` directly:
+
+```sql
+-- the index
+SELECT project, count(*) AS sboms, sum(package_count) AS packages
+FROM 'snapshot/manifest.parquet' GROUP BY ALL ORDER BY sboms DESC;
+
+-- one project's documents
+SELECT json->>'name' AS name, json_array_length(json->'packages') AS packages
+FROM read_json_objects('snapshot/objects/kubernetes/*.spdx.json.zst',
+                       format='auto', maximum_object_size=268435456);
+```
+
+To normalize a snapshot into the `base_sbom_*` tables, pass its objects directory to the loader:
+`python -m sbom_corpus load --extra snapshot/objects` (the loader reads `.spdx.json.zst` as well as
+plain JSON).
+
 ## Tables
 
 | DuckDB table | Grain |

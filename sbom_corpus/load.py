@@ -274,7 +274,8 @@ def connect(data_dir: Path, settings: DuckDbSettings | None = None) -> duckdb.Du
 def _files(data_dir: Path, extra: list[Path]) -> list[Path]:
     files = sorted((data_dir / "objects").rglob("*_spdx.json"))
     for e in extra:
-        files += sorted(e.rglob("*.json")) if e.is_dir() else [e]
+        # .json.zst: full snapshots (snapshot.py); DuckDB decompresses by extension.
+        files += sorted([*e.rglob("*.json"), *e.rglob("*.json.zst")]) if e.is_dir() else [e]
     return files
 
 
