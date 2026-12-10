@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from . import telemetry
-from .config import BUCKETS, DEFAULT_DATA_DIR, S3_ENDPOINT
+from .config import BUCKETS, DEFAULT_DATA_DIR, S3_ENDPOINT, SHARD_MAX_BYTES
 
 log = logging.getLogger("sbom_corpus")
 
@@ -43,6 +43,15 @@ def _parser() -> argparse.ArgumentParser:
                        formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     s.add_argument("--limit", type=int, help="cap the number of projects")
     s.add_argument("--inventory-only", action="store_true")
+
+    s = sub.add_parser("snapshot", help="full, resumable mirror of every SBOM BOMHort serves, with a manifest",
+                       formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    s.add_argument("step", choices=["list", "download", "manifest", "verify", "pack", "all"],
+                   help="list -> download -> manifest; 'all' runs the three; verify re-hashes; pack makes release shards")
+    s.add_argument("--limit", type=int, help="cap downloads this run (for testing)")
+    s.add_argument("--shard-dir", type=Path, help="where pack writes shards (default: <data-dir>/shards)")
+    s.add_argument("--shard-max-bytes", type=int, default=SHARD_MAX_BYTES,
+                   help="largest object shard pack writes (GitHub release assets must be < 2 GiB)")
 
     s = sub.add_parser("load", help="normalize mirrored SPDX 2.x documents into DuckDB base_sbom_* tables",
                        formatter_class=argparse.ArgumentDefaultsHelpFormatter)
@@ -78,6 +87,19 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "bomhort":
         from . import bomhort
         print(bomhort.inventory(d) if args.inventory_only else bomhort.fetch_latest(d, args.limit))
+    elif args.command == "snapshot":
+        from . import snapshot
+        d = d / "snapshot" if d == DEFAULT_DATA_DIR else d
+        if args.step in ("list", "all"):
+            snapshot.list_corpus(d)
+        if args.step in ("download", "all"):
+            snapshot.download(d, args.limit)
+        if args.step in ("manifest", "all"):
+            print(snapshot.manifest(d))
+        if args.step == "verify":
+            return 1 if snapshot.verify(d) else 0
+        if args.step == "pack":
+            print(snapshot.pack(d, args.shard_dir, args.shard_max_bytes))
     elif args.command == "load":
         from . import load
         print(load.run(d, args.extra, args.collector_db, args.sbom_repo_dir))

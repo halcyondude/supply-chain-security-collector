@@ -1,0 +1,70 @@
+# Takes a full snapshot of the CNCF SBOM corpus from BOMHort's public API
+# (python -m sbom_corpus snapshot) and publishes it as a GitHub release:
+# tar shards of zstd-compressed SPDX documents (< 2 GiB each) plus a metadata
+# tarball with manifest.parquet, listing.parquet, projects.parquet, SHA256SUMS
+# and snapshot.json. Manual only: a crawl is ~23k requests to a shared CNCF
+# service at 4 req/s (about two hours).
+name: Snapshot CNCF SBOM corpus
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Cap downloads (blank = full corpus; set for a dry run)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write # gh release create
+
+concurrency:
+  group: sbom-snapshot
+  cancel-in-progress: false
+
+env:
+  DATA_DIR: output/sbom-corpus/snapshot
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet duckdb httpx pydantic pyyaml zstandard opentelemetry-sdk
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: List
+        run: python -m sbom_corpus --data-dir "$DATA_DIR" snapshot list
+      - name: Download
+        env:
+          LIMIT: ${{ inputs.limit }}
+        run: python -m sbom_corpus --data-dir "$DATA_DIR" snapshot download ${LIMIT:+--limit "$LIMIT"}
+      - name: Download (retry failures)
+        run: python -m sbom_corpus --data-dir "$DATA_DIR" snapshot download
+        if: ${{ inputs.limit == '' }}
+      - name: Manifest, verify, pack
+        run: |
+          python -m sbom_corpus --data-dir "$DATA_DIR" snapshot manifest
+          python -m sbom_corpus --data-dir "$DATA_DIR" snapshot verify
+          python -m sbom_corpus --data-dir "$DATA_DIR" snapshot pack
+          cat "$DATA_DIR/snapshot.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish release
+        if: ${{ inputs.limit == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="sbom-corpus-$(date -u +%F)"
+          {
+            echo "Full snapshot of the CNCF from-source SBOM corpus served by BOMHort (https://bomhort.cncf.io/api/v1)."
+            echo
+            echo '```json'
+            cat "$DATA_DIR/snapshot.json"
+            echo '```'
+            echo
+            echo 'Load: see sbom_corpus/README.md, section "Full corpus snapshot".'
+          } > notes.md
+          gh release create "$tag" "$DATA_DIR"/shards/* --repo "$GITHUB_REPOSITORY" \
+            --title "CNCF SBOM corpus $(date -u +%F)" --notes-file notes.md --prerelease
