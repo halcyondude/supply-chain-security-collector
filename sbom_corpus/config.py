@@ -23,6 +23,9 @@ BUCKETS: tuple[str, ...] = (PROJECT_BUCKET, SUBPROJECT_BUCKET)
 # BOMHort, the CNCF deployment that ingests the same buckets (OSV, VEX, licenses).
 BOMHORT_API: str = "https://bomhort.cncf.io/api/v1"
 
+# Largest tar shard `snapshot pack` writes; GitHub release assets must be < 2 GiB.
+SHARD_MAX_BYTES: int = 1_900_000_000
+
 # Object kinds by filename suffix (cncf/sbom README "Release-attached SBOMs").
 KIND_SUFFIXES: dict[str, str] = {
     "_release_spdx3.json": "release_spdx3",

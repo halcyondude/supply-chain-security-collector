@@ -3,7 +3,7 @@
 Three steps, each safe to re-run:
 
 1. ``list``      page through ``/sboms`` and ``/projects`` into ``listing.parquet`` / ``projects.parquet``.
-2. ``download``  stream every listed SBOM to ``objects/<project>/<sbom_id>.spdx.json.zst``.
+2. ``download``  stream every listed SBOM to ``objects/<project>/<sbom_id>.json.zst``.
                  Each finished file appends one line to ``downloads.jsonl`` (sha256 of the raw
                  document, sizes, time). Re-runs skip ids already logged with a file on disk.
 3. ``manifest``  join listing and download log into ``manifest.parquet`` (+ ``SHA256SUMS``).
@@ -32,7 +32,7 @@ import httpx
 import zstandard
 
 from . import http, telemetry
-from .config import BOMHORT_API, HttpSettings
+from .config import BOMHORT_API, SHARD_MAX_BYTES, HttpSettings
 
 log = logging.getLogger(__name__)
 
@@ -40,8 +40,7 @@ PAGE_SIZE: int = 500  # server-side maximum for /sboms
 POLITE: HttpSettings = HttpSettings(max_requests_per_s=4.0, max_concurrency=4)
 ZSTD_LEVEL: int = 10
 CHUNK_BYTES: int = 1 << 20
-OBJECT_SUFFIX: str = ".spdx.json.zst"
-SHARD_MAX_BYTES: int = 1_900_000_000  # GitHub release assets must be < 2 GiB
+OBJECT_SUFFIX: str = ".json.zst"  # mostly SPDX 2.3; format is in manifest.spdx_version
 LIST_ATTEMPTS: int = 3
 
 LISTING_JSONL: str = "listing.jsonl"
@@ -77,7 +76,7 @@ def download_url(sbom_id: str, api: str = BOMHORT_API) -> str:
 
 
 def object_path(root: Path, project: str | None, sbom_id: str) -> Path:
-    """objects/<project>/<sbom_id>.spdx.json.zst; ids are UUIDs, so names never collide."""
+    """objects/<project>/<sbom_id>.json.zst; ids are UUIDs, so names never collide."""
     return root / OBJECTS_DIR / _SAFE.sub("_", project or "_unknown") / f"{_SAFE.sub('_', sbom_id)}{OBJECT_SUFFIX}"
 
 

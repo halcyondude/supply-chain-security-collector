@@ -59,7 +59,7 @@ It is resumable and idempotent: kill it, run it again, and it picks up where it 
 ```mermaid
 flowchart LR
     A[BOMHort /sboms<br/>/projects] -->|list| L[listing.parquet<br/>projects.parquet]
-    L -->|download, 4 req/s| O[objects/&lt;project&gt;/&lt;sbom_id&gt;.spdx.json.zst]
+    L -->|download, 4 req/s| O[objects/&lt;project&gt;/&lt;sbom_id&gt;.json.zst]
     O --> D[downloads.jsonl<br/>append-only log]
     D -->|manifest| M[manifest.parquet<br/>SHA256SUMS<br/>snapshot.json]
     L --> M
@@ -72,9 +72,12 @@ python -m sbom_corpus snapshot all        # list -> download -> manifest, into o
 python -m sbom_corpus snapshot download   # resume, or retry anything in failed.jsonl
 python -m sbom_corpus snapshot verify     # re-hash every object against manifest.parquet
 python -m sbom_corpus snapshot pack       # tar shards for a release; GitHub caps assets at 2 GiB
+python -m sbom_corpus snapshot pack --shard-max-bytes 480000000   # for stores with a 500 MiB file cap
 ```
 
-- **Objects** are the documents exactly as `/sboms/{id}/download` serves them, zstd-compressed (about 27x).
+- **Objects** are the documents exactly as `/sboms/{id}/download` serves them, zstd-compressed (about 20x).
+  Nearly all are SPDX 2.3; a few dozen are SPDX 2.2, SPDX 3.0.1 or CycloneDX (`manifest.spdx_version`).
+  The loader keeps only SPDX 2.x.
   `sha256` and `bytes` in the manifest are of the decompressed document.
 - **Resume.** A download streams to `*.part`, is renamed when complete, then logged to `downloads.jsonl`.
   An id is done when it is logged and its file exists; a file that exists but was never logged is re-hashed
@@ -97,12 +100,12 @@ FROM 'snapshot/manifest.parquet' GROUP BY ALL ORDER BY sboms DESC;
 
 -- one project's documents
 SELECT json->>'name' AS name, json_array_length(json->'packages') AS packages
-FROM read_json_objects('snapshot/objects/kubernetes/*.spdx.json.zst',
+FROM read_json_objects('snapshot/objects/kubernetes/*.json.zst',
                        format='auto', maximum_object_size=268435456);
 ```
 
 To normalize a snapshot into the `base_sbom_*` tables, pass its objects directory to the loader:
-`python -m sbom_corpus load --extra snapshot/objects` (the loader reads `.spdx.json.zst` as well as
+`python -m sbom_corpus load --extra snapshot/objects` (the loader reads `.json.zst` as well as
 plain JSON).
 
 ## Tables
